@@ -28,3 +28,6 @@ System Volume Information/
 *.key
 auth.json
 credentials.json
+
+# Reports from driver/verify-8746.sh
+verify-8746-*.txt

@@ -8,7 +8,13 @@ TARGET_USER="${SUDO_USER:-$USER}"
 USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 
 echo ">>> [MyOmen] Stopping running instances..."
-pkill -9 -f "myomen|omensense" 2>/dev/null || true
+# Match the app's own command line only: a plain "myomen" also matches an editor
+# or shell opened in this folder, and this script when it is run by full path.
+APP='^(/usr/bin/)?python3 -m omensense( |$)'
+if pkill -u "$TARGET_USER" -f "$APP"; then
+    sleep 2     # time to close cleanly
+    pkill -9 -u "$TARGET_USER" -f "$APP" || true
+fi
 
 echo ">>> [MyOmen] Removing application files and binaries..."
 if [ -d "/opt/myomen" ]; then
@@ -39,6 +45,9 @@ if [ -f "/etc/udev/rules.d/99-myomen.rules" ]; then
 fi
 
 echo ">>> [MyOmen] Cleaning temporary sockets and cache..."
-rm -rf /tmp/*myomen* /tmp/*omen* "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/*myomen* "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/*omen* 2>/dev/null || true
+# Under sudo, id -u alone would be root's. The omen-* files are speaker presets.
+USER_ID="$(id -u "$TARGET_USER")"
+rm -f "/run/user/$USER_ID/myomen-$USER_ID.sock" "/tmp/myomen-$USER_ID.sock" \
+    /tmp/omen-eq-*.conf /tmp/omen-hp-*.conf
 
 echo ">>> [MyOmen] Uninstallation completed cleanly without touching system packages."

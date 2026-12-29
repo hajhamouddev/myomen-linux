@@ -57,6 +57,7 @@ Ubuntu.
 | `install-8746.sh` | Gets Ubuntu's kernel source, patches it, does a trial build, then installs through DKMS with Secure Boot signing |
 | `verify-8746.sh` | Checks modes, fan speed and a Low-power → Performance → Balanced round trip. Writes a report file |
 | `Makefile`, `dkms.conf` | Build files. DKMS rebuilds the driver automatically after kernel updates |
+| `patch-bioscfg-8746.py` | **Do not use.** An unfinished `hp-bioscfg` experiment: the laptop froze while a build from it was being test-loaded. The installer never touches it |
 
 ## Steps
 
@@ -85,7 +86,8 @@ Ubuntu.
    sudo bash verify-8746.sh
    ```
 
-   Bring back the `verify-8746-*.txt` file it writes.
+   It writes a `verify-8746-*.txt` report. Attach that file if you open an
+   issue.
 
 ## What a good result looks like
 
