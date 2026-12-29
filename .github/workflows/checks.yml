@@ -35,3 +35,6 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           PYTHONPATH: gui
         run: .venv/bin/python tests/test_logic.py
+      # Last, because it removes things. Never run this one on a real machine.
+      - name: Uninstaller removes only its own files and processes
+        run: bash tests/uninstall_ci.sh
