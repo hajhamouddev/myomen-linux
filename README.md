@@ -46,7 +46,16 @@ sudo bash driver/install-8746.sh   # patched driver, through DKMS
 sudo ./install.sh                  # the app
 ```
 
-To go back to the stock driver: `sudo bash driver/install-8746.sh --remove`.
+With Secure Boot on, the driver installer asks you to choose a one-time password. Reboot, pick **Enroll MOK** on the blue screen and type it there. The driver can't load before that.
+
+Then, with the charger plugged in, check that everything works: `sudo bash driver/verify-8746.sh`.
+
+## Remove
+
+```bash
+sudo ./uninstall.sh                          # the app
+sudo bash driver/install-8746.sh --remove    # back to the stock driver
+```
 
 ## Use
 

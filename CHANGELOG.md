@@ -5,6 +5,13 @@ All notable changes to **MyOmen** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `uninstall.sh` deleted every file in `/tmp` with "omen" anywhere in its name, and killed any process with "myomen" in its command line, including editors open in this folder. It now removes only the app's own files and stops only the app.
+- Under `sudo`, `uninstall.sh` looked for the app's socket in root's runtime folder and left the user's behind.
+
 ## [1.0.0] - 2026-10-05
 
 ### Added
