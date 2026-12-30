@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-30
+
 ### Fixed
 
 - The CPU power limit picked in the window was lost after switching between Balanced and Performance, and after waking from sleep, because the firmware writes its own limits. The chosen limit is now put back. Max mode still raises it.

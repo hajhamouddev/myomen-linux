@@ -6,7 +6,7 @@
 set -euo pipefail
 
 PACKAGE_NAME="myomen"
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.0.1}"
 ARCH="${2:-amd64}"
 PKG_IDENT="${PACKAGE_NAME}_${VERSION}_${ARCH}"
 
