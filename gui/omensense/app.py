@@ -58,12 +58,14 @@ class Window(QtWidgets.QMainWindow):
         self.server: InstanceServer | None = None
         self._quitting = False
         self._kb_off_locked = False
+        self._fan_mode: str = "auto"
         self._last_snapshot: dict = {}
         self._cap_recheck = QtCore.QTimer(self, singleShot=True, interval=450)
         self._cap_recheck.timeout.connect(self._enforce_watt_cap)
 
         # Core engines
         self.governor = smart.BabySmartGovernor()
+        self.auto_boost = smart.AutoFanBoost()
         self.audio_engine = audio.PresetEngine()
         self.control = ui.ControlCenter()
         self.setCentralWidget(self.control)
@@ -103,7 +105,7 @@ class Window(QtWidgets.QMainWindow):
 
         # Background telemetry thread (2s when visible, paused when hidden & guard off)
         self.worker = telemetry.TelemetryWorker(
-            self, visible=not tray_mode, guard_active=self.governor.enabled
+            self, visible=not tray_mode, guard_active=True  # heat protection also runs in the tray
         )
         self.worker.telemetry_updated.connect(self.on_telemetry_updated)
         self.worker.start()
@@ -126,6 +128,17 @@ class Window(QtWidgets.QMainWindow):
         if isinstance(pl1, int) and pl1 in ui.RAPL_TIERS:
             hw.set_power_limits_w(pl1, int(pl2) if isinstance(pl2, int) else ui.RAPL_TIERS[pl1][1])
             self.governor.ceiling = (pl1, int(pl2) if isinstance(pl2, int) else ui.RAPL_TIERS[pl1][1])
+
+        # 2b. Persisted Fan Mode (default "auto" -> AutoFanBoost owns heat protection)
+        saved_fan = persisted.get("fan_mode")
+        if saved_fan not in ("auto", "max"):
+            saved_fan = "auto"
+        self._fan_mode = saved_fan
+        self.governor.auto_fan_locked = (saved_fan == "auto")
+        if saved_fan == "auto" and hw.max_fan() is True:
+            hw.set_max_fan(False)
+        elif saved_fan == "max" and hw.max_fan() is False:
+            hw.set_max_fan(True)
 
         # 3. Thermal Guard (BabySmartGovernor)
         gov_cfg = persisted.get("governor") or {}
@@ -185,7 +198,12 @@ class Window(QtWidgets.QMainWindow):
             return
         if canonical == "max":   # Max is meant to raise the limit
             self._cap_recheck.stop()
+            self._save_fan_mode("max")
+            self.governor.auto_fan_locked = False
         else:
+            if self._fan_mode == "max":
+                self._save_fan_mode("auto")
+                self.governor.auto_fan_locked = True
             self._keep_watt_cap()
         actual = hw.profile() or canonical
         config.save_active_profile(actual)
@@ -205,12 +223,21 @@ class Window(QtWidgets.QMainWindow):
             )
         self._status(f"Profile: {hw.PROFILE_TITLES.get(actual, actual)}")
 
+    def _save_fan_mode(self, mode: str) -> None:
+        self._fan_mode = mode
+        doc = config.load_state()
+        doc["fan_mode"] = mode
+        config.save_state(doc)
+
     def on_fan_mode(self, mode: str) -> None:
         is_max = (mode == "max")
         err = hw.set_max_fan(is_max)
         if err:
             self._status(err)
             return
+        self._save_fan_mode("max" if is_max else "auto")
+        self.governor.auto_fan_locked = not is_max
+        self.auto_boost = smart.AutoFanBoost(rest_until=time.monotonic() + smart.AutoFanBoost.REST_S)
         self.governor.on_manual_fan_mode("max" if is_max else "auto", time.monotonic())
         self.control.perf.set_fan_state(is_max)
         if self.tray and self.tray.act_max_fans.isChecked() != is_max:
@@ -240,10 +267,11 @@ class Window(QtWidgets.QMainWindow):
                 return
         else:
             self.governor.stop()
+            if self._fan_mode == "auto" and hw.max_fan() is True:
+                hw.set_max_fan(False)
+                self.control.perf.set_fan_state(False)
         config.save_governor(baby_smart=self.governor.enabled, smart=False)
         self.control.perf.set_guard_state(self.governor.enabled)
-        if self.worker:
-            self.worker.set_guard_active(self.governor.enabled)
         if self.tray and self.tray.act_guard.isChecked() != self.governor.enabled:
             self.tray.act_guard.setChecked(self.governor.enabled)
         self._status("Thermal Guard ON" if self.governor.enabled else "Thermal Guard OFF")
@@ -334,6 +362,15 @@ class Window(QtWidgets.QMainWindow):
         prof = snapshot.get("profile")
         max_f = snapshot.get("max_fan")
         limit_w = snapshot.get("power_limit_w")
+
+        # Auto Fan: Max only while AutoFanBoost asks for it; in manual Max, re-assert across EC watchdog resets
+        if self._fan_mode == "auto":
+            boost = self.auto_boost.step(sensors.get("cpu_temp"), time.monotonic())
+            if max_f is not None and max_f != boost and hw.set_max_fan(boost) is None:
+                max_f = boost
+        elif self._fan_mode == "max" and max_f is False:
+            if hw.set_max_fan(True) is None:
+                max_f = True
 
         # Tick Thermal Guard on every telemetry sample (even when hidden)
         if self.governor.enabled:
