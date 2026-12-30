@@ -160,6 +160,40 @@ GUARD_OFF_HOLD_S = 30.0     # ...for this long
 FACTORY_PL_W = (45, 107)    # fallback if the limits could not be read before capping
 
 
+class AutoFanBoost:
+    """Bounded heat protection for Auto Fan mode so fans cannot stay stuck on Max.
+
+    Engages Max only after >= 95 C is held for 10 s; returns to Auto once below 85 C
+    for 15 s, and always releases after 3 minutes followed by a 2 minute rest.
+    """
+
+    ON_C, ON_HOLD_S = 95.0, 10.0
+    OFF_C, OFF_HOLD_S = 85.0, 15.0
+    MAX_RUN_S, REST_S = 180.0, 120.0
+
+    def __init__(self, rest_until: float = 0.0):
+        self.on = False
+        self._since: float | None = None   # start of the current hot (off) or cool (on) stretch
+        self._started = 0.0
+        self._rest_until = rest_until
+
+    def step(self, temp: float | None, now: float) -> bool:
+        """Return True while the fans should run at Max."""
+        if self.on and (temp is None or now - self._started >= self.MAX_RUN_S):
+            self.on, self._since, self._rest_until = False, None, now + self.REST_S
+        if temp is None or now < self._rest_until:
+            self._since = None
+            return self.on
+        waiting = temp < self.OFF_C if self.on else temp >= self.ON_C
+        if not waiting:
+            self._since = None
+        elif self._since is None:
+            self._since = now
+        elif now - self._since >= (self.OFF_HOLD_S if self.on else self.ON_HOLD_S):
+            self.on, self._since, self._started = not self.on, None, now
+        return self.on
+
+
 class BabySmartGovernor:
     """Zero-overhead autonomous cooling governor ('Omen Autopilot') for MyOmen.
 
@@ -230,6 +264,7 @@ class BabySmartGovernor:
         self._saved_pl: tuple[int, int] | None = None   # limits before Autopilot touched anything; restored on stop
         self._pl_written: bool = False                  # Autopilot changed the CPU limits (cap or context trim)
         self.ceiling: tuple[int, int] | None = None   # CPU limit picked by hand; the autopilot never goes above it
+        self.auto_fan_locked: bool = False            # True when AutoFanBoost owns Auto Fan heat protection
 
     @staticmethod
     def effective_temp(cpu_temp: float | None, gpu_temp: float | None) -> float | None:
@@ -612,6 +647,11 @@ class BabySmartGovernor:
 
     def _fan_safety(self, raw: float, ema: float, now: float) -> str | None:
         """Fans to 100% on heat (85 C held 8 s, or 93 C held 3 s), back to Auto after a sustained cool-down (smoothed, so blips do not restart it). Independent of the tier."""
+        if self.auto_fan_locked:
+            if self._fan_boost:
+                self._fan_boost = False
+            self._fan_cool_since = self._fan_hot_since = self._fan_raw_since = None
+            return None
         if not self._fan_boost:
             if now < self._manual_auto_until:
                 # Respect explicit user Auto Fan override; only intervene on sustained thermal emergency (>=97 C for 6 s).
