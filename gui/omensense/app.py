@@ -59,6 +59,8 @@ class Window(QtWidgets.QMainWindow):
         self._quitting = False
         self._kb_off_locked = False
         self._last_snapshot: dict = {}
+        self._cap_recheck = QtCore.QTimer(self, singleShot=True, interval=450)
+        self._cap_recheck.timeout.connect(self._enforce_watt_cap)
 
         # Core engines
         self.governor = smart.BabySmartGovernor()
@@ -156,7 +158,7 @@ class Window(QtWidgets.QMainWindow):
     def _keep_watt_cap(self) -> None:
         """A power mode switch makes the firmware write its own limits, partly after the switch returns."""
         self._enforce_watt_cap()
-        QtCore.QTimer.singleShot(450, self._enforce_watt_cap)
+        self._cap_recheck.start()
 
     def _status(self, text: str) -> None:
         self.control.status_msg.setText(text[:48])
@@ -181,7 +183,9 @@ class Window(QtWidgets.QMainWindow):
         if err:
             self._status(err)
             return
-        if canonical != "max":   # Max is meant to raise the limit
+        if canonical == "max":   # Max is meant to raise the limit
+            self._cap_recheck.stop()
+        else:
             self._keep_watt_cap()
         actual = hw.profile() or canonical
         config.save_active_profile(actual)

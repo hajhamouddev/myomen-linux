@@ -134,6 +134,7 @@ def test_v2_watt_cap_survives_a_power_mode_switch_and_resume(tmp_path, monkeypat
 
             win.on_power_profile_selected("max")   # Max is meant to raise the limit
             assert limits["now"] == (90, 107)
+            assert not win._cap_recheck.isActive()   # no late check left over from the switch before it
         finally:
             win._release()
             win.close()
