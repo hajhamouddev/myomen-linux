@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -92,3 +93,47 @@ def test_v2_telemetry_worker_pauses_when_hidden():
     assert w._user_mode == "active"
     w.set_ui_state(False)
     assert w._user_mode == "tray"
+
+
+def test_v2_watt_cap_survives_a_power_mode_switch_and_resume(tmp_path, monkeypatch):
+    """The firmware writes its own CPU limits on every mode switch; the cap picked by hand must win."""
+    qapp = _ensure_qapp()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    config.save_state({"active_profile": "balanced", "cpu": {"pl1_w": 25, "pl2_w": 35}})
+    limits = {"now": (25, 35)}
+
+    def firmware_switch(_mode):
+        limits["now"] = (90, 107)
+
+    def write(pl1, pl2):
+        limits["now"] = (pl1, pl2)
+
+    with mock.patch.object(hw, "set_platform_profile", side_effect=firmware_switch), \
+         mock.patch.object(hw, "profile", return_value="balanced"), \
+         mock.patch.object(hw, "power_limits_w", side_effect=lambda: limits["now"]), \
+         mock.patch.object(hw, "power_limit_w", side_effect=lambda: limits["now"][0]), \
+         mock.patch.object(hw, "set_power_limits_w", side_effect=write):
+        win = app.Window(tray_mode=True)
+        try:
+            win.on_power_profile_selected("performance")
+            assert limits["now"] == (25, 35)
+
+            limits["now"] = (90, 107)   # the firmware's late write, after the switch returned
+            deadline = time.monotonic() + 3
+            while limits["now"] != (25, 35) and time.monotonic() < deadline:
+                qapp.processEvents()
+                time.sleep(0.01)
+            assert limits["now"] == (25, 35)
+
+            win.on_system_resumed()
+            assert limits["now"] == (25, 35)
+
+            limits["now"] = (15, 25)   # Thermal Guard holds a lower limit: leave it alone
+            win._enforce_watt_cap()
+            assert limits["now"] == (15, 25)
+
+            win.on_power_profile_selected("max")   # Max is meant to raise the limit
+            assert limits["now"] == (90, 107)
+        finally:
+            win._release()
+            win.close()

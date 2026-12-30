@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The CPU power limit picked in the window was lost after switching between Balanced and Performance, and after waking from sleep, because the firmware writes its own limits. The chosen limit is now put back. Max mode still raises it.
 - `uninstall.sh` deleted every file in `/tmp` with "omen" anywhere in its name, and killed any process with "myomen" in its command line, including editors open in this folder. It now removes only the app's own files and stops only the app.
 - Under `sudo`, `uninstall.sh` looked for the app's socket in root's runtime folder and left the user's behind.
 
