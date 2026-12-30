@@ -59,6 +59,8 @@ class Window(QtWidgets.QMainWindow):
         self._quitting = False
         self._kb_off_locked = False
         self._last_snapshot: dict = {}
+        self._cap_recheck = QtCore.QTimer(self, singleShot=True, interval=450)
+        self._cap_recheck.timeout.connect(self._enforce_watt_cap)
 
         # Core engines
         self.governor = smart.BabySmartGovernor()
@@ -142,6 +144,22 @@ class Window(QtWidgets.QMainWindow):
         problems = hw.driver_problems()
         self.control.footer.set_driver_status(hw.driver_present() and not problems, problems)
 
+    def _enforce_watt_cap(self) -> None:
+        """Lower the CPU limits to the cap picked by hand. Never raises them: Thermal Guard may hold them lower."""
+        cap = self.governor.ceiling
+        limits = hw.power_limits_w()
+        if not cap or not limits or (limits[0] <= cap[0] and limits[1] <= cap[1]):
+            return
+        err = hw.set_power_limits_w(min(limits[0], cap[0]), min(limits[1], cap[1]))
+        if err:
+            self._status(err)
+        self.control.perf.set_rapl_limit(hw.power_limit_w())
+
+    def _keep_watt_cap(self) -> None:
+        """A power mode switch makes the firmware write its own limits, partly after the switch returns."""
+        self._enforce_watt_cap()
+        self._cap_recheck.start()
+
     def _status(self, text: str) -> None:
         self.control.status_msg.setText(text[:48])
 
@@ -165,6 +183,10 @@ class Window(QtWidgets.QMainWindow):
         if err:
             self._status(err)
             return
+        if canonical == "max":   # Max is meant to raise the limit
+            self._cap_recheck.stop()
+        else:
+            self._keep_watt_cap()
         actual = hw.profile() or canonical
         config.save_active_profile(actual)
         self.governor.sync_profile(actual)
@@ -356,6 +378,7 @@ class Window(QtWidgets.QMainWindow):
                 if attempt == 0:
                     time.sleep(0.15)
 
+        self._keep_watt_cap()
         actual = hw.profile() or wanted
         self.governor.reset_state()
         self.governor.sync_profile(actual)
