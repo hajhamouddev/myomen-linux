@@ -58,6 +58,29 @@ def config_file() -> pathlib.Path:
     return config_dir() / "config.json"
 
 
+def _atomic_write_json(target: pathlib.Path, data: dict, prefix: str, **dump_kwargs) -> bool:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp_path: str | None = None
+    try:
+        handle, temp_path = tempfile.mkstemp(
+            dir=str(target.parent), prefix=prefix, suffix=".tmp"
+        )
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(data, out, **dump_kwargs)
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp_path, target)
+        return True
+    except (OSError, TypeError, ValueError):
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+        return False
+
+
 def load_config() -> dict:
     target = config_file()
     if not target.exists():
@@ -67,28 +90,18 @@ def load_config() -> dict:
     if target.exists():
         try:
             with open(target, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
         except Exception:
             pass
     return {}
 
 
 def save_config(data: dict) -> bool:
-    target = config_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        handle, temp_path = tempfile.mkstemp(
-            dir=str(target.parent), prefix=".cfg-", suffix=".tmp"
-        )
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            json.dump(data, out, indent=2, ensure_ascii=False)
-            out.write("\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temp_path, target)
-        return True
-    except OSError:
-        return False
+    return _atomic_write_json(
+        config_file(), data, prefix=".cfg-", indent=2, ensure_ascii=False
+    )
 
 
 def load_user_profile() -> dict:
@@ -154,22 +167,10 @@ def load_state() -> dict:
 
 
 def save_state(document: dict) -> bool:
-    """Atomically write full state dictionary to ~/.config/omensense/state.json."""
-    target = state_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        handle, temp_path = tempfile.mkstemp(
-            dir=str(target.parent), prefix=".state-", suffix=".tmp"
-        )
-        with os.fdopen(handle, "w", encoding="utf-8") as out:
-            json.dump(document, out, indent=2, sort_keys=True)
-            out.write("\n")
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(temp_path, target)
-        return True
-    except OSError:
-        return False
+    """Atomically write full state dictionary to ~/.config/myomen/state.json."""
+    return _atomic_write_json(
+        state_file(), document, prefix=".state-", indent=2, sort_keys=True
+    )
 
 
 def save_governor(baby_smart: bool, smart: bool = False) -> bool:
